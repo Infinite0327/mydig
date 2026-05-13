@@ -81,3 +81,78 @@ func sendQuery(serverIP string, query []byte) ([]byte, time.Duration, error) {
 	return resp[:n], time.Since(start), nil
 }
 
+func parseName(msg []byte, offset int) (string, int) {
+	var parts []string
+	originalOffset := offset
+	jumped := false
+
+	for offset < len(msg) {
+		length := int(msg[offset])
+		if length == 0 {
+			offset++
+			if !jumped {
+				originalOffset = offset
+			}
+			break
+		}
+
+		if (length & 0xC0) == 0xC0 {
+			if !jumped {
+				originalOffset = offset + 2
+			}
+			offset = int(binary.BigEndian.Uint16(msg[offset:offset+2]) & 0x3FFF)
+			jumped = true
+			continue
+		}
+
+		offset++
+		parts = append(parts, string(msg[offset:offset+length]))
+		offset += length
+		if !jumped {
+			originalOffset = offset
+		}
+	}
+	return strings.Join(parts, "."), originalOffset
+}
+
+func parseDNSResponse(msg []byte) (answers, auths, adds []DNSRecord, err error) {
+	qdcount := int(binary.BigEndian.Uint16(msg[4:6]))
+	ancount := int(binary.BigEndian.Uint16(msg[6:8]))
+	nscount := int(binary.BigEndian.Uint16(msg[8:10]))
+	arcount := int(binary.BigEndian.Uint16(msg[10:12]))
+
+	offset := 12
+
+	for i := 0; i < qdcount; i++ {
+		_, offset = parseName(msg, offset)
+		offset += 4
+	}
+
+	parseSection := func(count int) []DNSRecord {
+		var records []DNSRecord
+		for i := 0; i < count; i++ {
+			if offset >= len(msg) { break }
+			name, newOffset := parseName(msg, offset)
+			offset = newOffset
+
+			rtype := binary.BigEndian.Uint16(msg[offset : offset+2])
+			rdlen := int(binary.BigEndian.Uint16(msg[offset+8 : offset+10]))
+			offset += 10 
+
+			if rtype == QTYPE_A && rdlen == 4 {
+				ip := net.IPv4(msg[offset], msg[offset+1], msg[offset+2], msg[offset+3]).String()
+				records = append(records, DNSRecord{Name: name, Type: rtype, Data: ip})
+			} else if rtype == QTYPE_NS {
+				nsName, _ := parseName(msg, offset)
+				records = append(records, DNSRecord{Name: name, Type: rtype, Data: nsName})
+			}
+			offset += rdlen
+		}
+		return records
+	}
+
+	answers = parseSection(ancount)
+	auths = parseSection(nscount)
+	adds = parseSection(arcount)
+	return answers, auths, adds, nil
+}
