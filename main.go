@@ -156,3 +156,65 @@ func parseDNSResponse(msg []byte) (answers, auths, adds []DNSRecord, err error) 
 	adds = parseSection(arcount)
 	return answers, auths, adds, nil
 }
+
+func main(){
+	serverArg:=os.Args[1]
+	domain :=os.Args[2]
+	serverIP:=strings.TrimPrefix(serverArg,"@")
+
+	fmt.Printf("; <<>> DiG-like Tool <<>> %s\n", domain)
+	fmt.Printf(";; SERVER: %s\n\n", serverIP)
+
+	query:=buildDNSQuery(domain,true)
+	resp,rtt,err:=sendQuery(serverIP,query)
+	if err!=nil{
+		fmt.Printf(";; 网络请求失败: %v\n", err)
+		os.Exit(1)
+	}
+
+	answers, auths, adds, err := parseDNSResponse(resp)
+	if err != nil {
+		fmt.Printf(";; 报文解析失败: %v\n", err)
+		os.Exit(1)
+	}
+
+	if len(answers) > 0 {
+		fmt.Println(";; ANSWER SECTION:")
+		for _, record := range answers {
+			typeStr := "UNKNOWN"
+			if record.Type == QTYPE_A {
+				typeStr = "A"
+			} else if record.Type == QTYPE_NS {
+				typeStr = "NS"
+			}
+			fmt.Printf("%-20s\tIN\t%s\t%s\n", record.Name, typeStr, record.Data)
+		}
+		fmt.Println()
+	}
+
+	if len(auths) > 0 {
+		fmt.Println(";; AUTHORITY SECTION:")
+		for _, record := range auths {
+			typeStr := "NS" 
+			if record.Type == QTYPE_A { typeStr = "A" }
+			fmt.Printf("%-20s\tIN\t%s\t%s\n", record.Name, typeStr, record.Data)
+		}
+		fmt.Println()
+	}
+
+	if len(adds) > 0 {
+		fmt.Println(";; ADDITIONAL SECTION:")
+		for _, record := range adds {
+			typeStr := "UNKNOWN"
+			if record.Type == QTYPE_A {
+				typeStr = "A"
+			} else if record.Type == QTYPE_NS {
+				typeStr = "NS"
+			}
+			fmt.Printf("%-20s\tIN\t%s\t%s\n", record.Name, typeStr, record.Data)
+		}
+		fmt.Println()
+	}
+
+	fmt.Printf(";; Query time: %d msec\n", rtt.Milliseconds())
+}
