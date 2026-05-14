@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"bufio"
 )
 type DNSHeader struct {
 	ID      uint16
@@ -108,9 +109,6 @@ func parseName(msg []byte, offset int) (string, int) {
 		offset++
 		parts = append(parts, string(msg[offset:offset+length]))
 		offset += length
-		if !jumped {
-			originalOffset = offset
-		}
 	}
 	return strings.Join(parts, "."), originalOffset
 }
@@ -157,16 +155,54 @@ func parseDNSResponse(msg []byte) (answers, auths, adds []DNSRecord, err error) 
 	return answers, auths, adds, nil
 }
 
-func main(){
-	serverArg:=os.Args[1]
-	domain :=os.Args[2]
-	serverIP:=strings.TrimPrefix(serverArg,"@")
+func getDefaultDNS() string {
+	file, err := os.Open("/etc/resolv.conf")
+	if err == nil {
+		defer file.Close()
+		
+		scanner := bufio.NewScanner(file)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if strings.HasPrefix(line, "nameserver") {
+				parts := strings.Fields(line)
+				if len(parts) >= 2 {
+					systemIP := parts[1]
+					if systemIP == "10.255.255.254" || strings.HasPrefix(systemIP, "172.") {
+						fmt.Println(";; [智能提示] 检测到 WSL 虚拟网关，已自动切换为阿里云公共 DNS (223.5.5.5)")
+						return "223.5.5.5" 
+					}
+					
+					return systemIP 
+				}
+			}
+		}
+	}
+	return "8.8.8.8"
+}
 
-	fmt.Printf("; <<>> DiG-like Tool <<>> %s\n", domain)
-	fmt.Printf(";; SERVER: %s\n\n", serverIP)
+func main(){
+	if len(os.Args) < 2 {
+		fmt.Println("Usage: mydig [@server] <domain>")
+		return
+	}
+	
+	var server string
+	var domain string
+
+	for _, arg := range os.Args[1:] {
+		if strings.HasPrefix(arg, "@") {
+			server = arg[1:] 
+		} else {
+			domain = arg     
+		}
+	}
+
+	if server == "" {
+		server = getDefaultDNS()
+	}
 
 	query:=buildDNSQuery(domain,true)
-	resp,rtt,err:=sendQuery(serverIP,query)
+	resp,rtt,err:=sendQuery(server,query)
 	if err!=nil{
 		fmt.Printf(";; 网络请求失败: %v\n", err)
 		os.Exit(1)
